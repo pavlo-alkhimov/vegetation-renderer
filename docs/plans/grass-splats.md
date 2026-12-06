@@ -44,7 +44,7 @@ Consequences for the target:
 |---|---|---|
 | What becomes splats | the two grass species (`grass_medium_01/02`), near + mid range (0–25 m) | they are 88 of ~94 instances / m² in meadows; herbs, nettle, fern stay v1 meshes / stripes in their near / mid ranges for now |
 | Far range | **no impostors in this mode.** A separate **far model** (25–120 m): per ground cell a few wide, flat, fairly opaque splats carrying the habitat's mean colour, height and coverage, without blade-level detail (no high-frequency noise to resolve); it stands for the whole habitat mix (grasses and herbs), so the v1 impostor pass is skipped entirely | one representation family from 0 to 120 m, no view snapping, real lighting; low frequency keeps the stochastic coverage stable at distance ([09](../09-gaussian-splatting.md) "uniformly low α" failure mode avoided by opaque splats) |
-| Beyond 120 m | the baked top view on the terrain stays (it is terrain shading, not an impostor) | the far model fades into it; rebaking the top view from the splat models is a later step |
+| Beyond 120 m | the baked top view on the terrain stays (it is terrain shading, not an impostor) | the far model morphs into it (below); rebaking the top view from the splat models is a later step |
 | Rendering | stochastic opaque splats: per fragment `α = o·G(d)`, keep if `α > ξ`, ξ = blue noise ⊕ hash(splat id); writes colour, depth, motion; TAA averages | the [09](../09-gaussian-splatting.md) runtime decision; no sort, fits the existing forward pass, exact motion vectors |
 | Raster | task + mesh shader like `ground_cover.slang`: task shader per cell places tufts by the same hash and densities, mesh shader emits one quad (4 vertices, 2 triangles) per splat, 64 splats per workgroup | same placement as v1 (A/B shows only the representation change), mesh-shader path already required for ground cover |
 | Projection | EWA 2D covariance per splat in the mesh shader (with the editor's Jacobian clamp), quad to the α ≥ 1/255 radius | proven in the splat editor; clamp avoids screen-filling splats beside the camera |
@@ -53,7 +53,7 @@ Consequences for the target:
 | Shading | material splats: albedo, roughness, transmission; normal = shortest axis, two-sided, lit with `shaders/common.slang` (sun, sky, fog, cascaded shadows lookup), greenness recolour like v1 | same look path as v1 meshes |
 | Shadows | phase 2: same stochastic test in the nearest cascade, splats with ≥ 0.35 m tufts like v1 | keep the first measurements clean |
 | Wind | per tuft: bend each blade chain about its root with the existing gust function; motion = this frame − previous frame | v1 does the same per vertex |
-| LOD | per tuft by projected size, 4 levels (table below); stochastic crossfade between levels (split coverage by a dither factor) | splats fade naturally; no pops; matches "LOD by projected size" (06 §5.3) |
+| LOD transitions | **morphing, not crossfading:** every splat of a level has a parent in the next coarser level, and across a transition band its parameters move continuously to the parent's; only one set of splats is drawn at any distance (§ "Transitions") | no double drawing in the bands, no dither between two models; the same idea as the CDLOD morphing of the terrain ([12](../12-terrain.md)) |
 | Mode switch | key **M** and `--coversplats`; overlay shows mode, visible tufts, splats, splat ms | A/B on the same frame |
 
 ### Dummy grass model (until the asset investigation)
@@ -66,9 +66,12 @@ browser editor; later the real asset replaces the generator with a loader of the
 | LOD | Projected tuft height | Blades × splats | Splats / tuft | How it is made |
 |---|---|---|---|---|
 | 0 | > 60 px | 10 × 6 | 60 | generator |
-| 1 | 20–60 px | 6 × 4 | 24 | fewer blades, merged chain segments (moment-matched, [16](../16-splat-count-reduction.md)) |
-| 2 | 6–20 px | 3 × 2 | 6 | idem |
-| 3 | < 6 px | 1–2 | 2 | one or two flat "clump" splats carrying the tuft's coverage |
+| 1 | 20–60 px | 6 × 4 | 24 | merge: pairs of chain segments, then whole blades (moment-matched, [16](../16-splat-count-reduction.md)) |
+| 2 | 6–20 px | 3 × 2 | 6 | merge of LOD 1 |
+| 3 | < 6 px | 1–2 | 2 | merge of LOD 2: one or two flat "clump" splats carrying the tuft's coverage |
+
+The levels are built from LOD 0 by merging, so each splat of level k records its parent in level k + 1 (an index per
+splat, 1 byte).
 
 Hardness: Gaussian edge mode (h = 0) first; generalized / cut-off modes from the editor are a later experiment.
 
@@ -76,9 +79,38 @@ Hardness: Gaussian edge mode (h = 0) first; generalized / cut-off modes from the
 the placement; per cell 3–4 flat splats lying in the sward surface (normal tilted up to ~30° from vertical, seeded),
 sized to overlap their neighbours, opacity high (≥ 0.8) so the coverage is stable without much TAA work. Colour, height
 and coverage come from the habitat weights of the vegetation mask (the same mix the v1 densities describe) and from
-`meadow_height` / `meadow_dryness` / greenness, so it matches the near grass on average. Between 20 and 30 m the
-tuft LODs and the far model crossfade stochastically (per tuft / per cell dither); between 100 and 120 m the far model
-fades into the terrain's top view.
+`meadow_height` / `meadow_dryness` / greenness, so it matches the near grass on average. The cell splats are the
+parents of the tufts' LOD 3 splats in that cell (each LOD 3 splat → the nearest cell splat).
+
+### Transitions: splats morph into their parents
+
+At any distance only one set of splats is drawn. Inside a transition band (a range of projected size at the end of
+each LOD, a distance band for tuft → far model) a morph factor t goes 0 → 1, and every child splat moves towards its
+parent:
+
+- **mean:** `μ(t) = lerp(μ_child, μ_parent, t)`;
+- **covariance:** `Σ(t) = lerp(Σ_child, Σ_parent, t)` (a lerp of two SPD matrices stays SPD, so no special care with
+  rotations); the mesh shader works from Σ directly, the EWA projection does not need scale + quaternion;
+- **colour, material:** lerp;
+- **opacity:** the n siblings of one parent must cover like the parent when they coincide at t = 1. With independent
+  stochastic tests, n copies of opacity a cover 1 − (1 − a)ⁿ, so the target is `a_n = 1 − (1 − α_parent)^(1/n)`
+  and `α(t) = lerp(α_child, a_n, t)`.
+
+At t = 1 the n coinciding children are replaced by their parent alone. Both have the same expected coverage, colour
+and shape, so nothing pops; only the stochastic noise pattern changes for one frame, which TAA hides (the per-splat
+hash in ξ changes from the children's ids to the parent's).
+
+The same rule covers the two hand-overs that are not tuft LODs:
+
+- **tufts → far model (20–30 m):** the v1 thinning keeps removing tufts with distance and enlarging the survivors
+  (scale compensation; the removed ones shrink to zero opacity first, so no pop), and the survivors' LOD 3 splats morph
+  towards their cell splats; beyond 30 m only the cell splats remain.
+- **far model → terrain (100–120 m):** the cell splats flatten onto the terrain (the normal-axis sigma → 0, height →
+  ground) and their colour moves to the top-view colour under them, so they become indistinguishable from the terrain
+  shading and are then dropped.
+
+Parents come from the merge, so the morph needs no per-frame search: one parent index per splat, the cell splat chosen
+by position.
 
 ### Budget derivation (meadow, standing, ~90° horizontal FOV)
 
@@ -123,12 +155,13 @@ measure the real ms-per-splat and ms-per-overdraw curves before the look is tune
    and LOD reductions in all four presentations.
 2. **Raw splat raster.** Mesh-shader quads, stochastic test, unlit albedo, LOD 0 everywhere, no wind. Measure ms
    against splat count (sweep 20 / 60 / 120 splats per tuft) and the overdraw heatmap at the three cameras.
-3. **Placement + LOD.** Same hash and densities as v1, mid-range thinning with scale compensation, 4 LODs with
-   stochastic crossfade, near → far order. Measure; this is where the ≤ 1.5 ms budget is decided.
+3. **Placement + LOD.** Same hash and densities as v1, mid-range thinning with scale compensation, 4 LODs built by
+   merging with parent indices, morph bands between them, near → far order. Measure; this is where the ≤ 1.5 ms
+   budget is decided.
 4. **Shading.** Material lighting, cascaded shadow lookup, greenness recolour; compare against v1 at the same camera
    (screenshots side by side).
-5. **Far model, impostors off.** Cells, flat opaque splats from the habitat mix, crossfade 20–30 m with the tuft
-   LODs and 100–120 m into the top view; compare against v1 impostors at the same cameras (ms, stability while
+5. **Far model, impostors off.** Cells, flat opaque splats from the habitat mix; tuft LOD 3 splats morph into them at
+   20–30 m, and they morph into the terrain's top view at 100–120 m; compare against v1 impostors at the same cameras (ms, stability while
    walking, look at both hand-overs).
 6. **Wind + motion vectors.** Check TAA for smearing while walking and in wind.
 7. **Shadows cast by splats** (nearest cascade), then a pass over the remaining budget.
@@ -149,7 +182,7 @@ build/vr data/cooked/terrain.vrh --cam 709030 5511060 0 300 -4 --stance 0 --fram
   the 20–30 m hand-over from tufts to the far model or at 100–120 m into the top view; no impostor draw in splat mode
   (overlay / timestamps).
 - **Stability:** TAA converges within ~8 frames standing still; no shimmer when walking (record with `--shot` series);
-  LOD crossfade without pops.
+  LOD morphs without pops (record a slow walk away from a tuft and compare frames at each band edge).
 - **Validation layer clean** (`--validation`); the mode is unavailable, not broken, without `VK_EXT_mesh_shader`.
 
 ## Asset questions (separate investigation, before the dummy is replaced)
