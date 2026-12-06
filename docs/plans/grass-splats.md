@@ -112,6 +112,59 @@ The same rule covers the two hand-overs that are not tuft LODs:
 Parents come from the merge, so the morph needs no per-frame search: one parent index per splat, the cell splat chosen
 by position.
 
+### Space partitioning and ordering
+
+Grass is generated every frame, so the partitioning is a **procedural hierarchy over the ground**, not a stored
+structure: nothing per tuft is kept between frames. Its job is to spend GPU work only on visible, needed splats, keep
+the mesh workgroups full, and feed the rasteriser front to back so the depth test rejects hidden fragments early.
+
+**What v1 does today (the baseline to beat).** A full square dispatch grid around the camera per layer
+(`gc_cells`, `as_gc`): every cell is a task workgroup that tests itself (bounding sphere vs frustum, distance) and
+mostly exits. With a ~90° view, ≥ 75 % of the workgroups are launched for nothing, and the cells are processed in grid
+order, not by distance.
+
+**Proposed: a ground quadtree selected per frame, consumed indirectly.**
+
+| Level | Node | Selection | Output |
+|---|---|---|---|
+| quadtree | 64 m root nodes split to 2 m leaves near the camera, larger leaves with distance (leaf size ∝ distance, as in the terrain CDLOD, [12](../12-terrain.md)) | compute pass over the visible part only: frustum test of the node box (terrain min / max height of the node + sward height), distance range, **HiZ occlusion** against the previous frame's depth pyramid (reprojected), coverage > 0 from the vegetation mask | compact list of visible leaves (node id, size, LOD band), count in an indirect buffer |
+| leaf → tufts | task shader per visible leaf | per-tuft frustum / occlusion test (sphere), tuft LOD and morph factor from projected size | packs tufts so that one mesh workgroup gets ~64 splats (LOD 0: 1 tuft; LOD 3: ~32 tufts) |
+| tuft → splats | mesh shader | EWA quad per splat; tiny splats (< 1 px after morphing) are not emitted | quads |
+| far cells | the same quadtree, leaves beyond 25 m emit their cell splats directly | | |
+
+- **Indirect launch** (`vkCmdDrawMeshTasksIndirectEXT` with the count from the selection): the number of task
+  workgroups equals the number of visible leaves, no idle groups. The node count stays roughly constant with view
+  distance because leaves grow with distance (log-polar density of nodes).
+- **Leaf size vs LOD band:** a leaf never straddles two LOD bands, so a task workgroup works with one LOD and one morph
+  range; this keeps the tuft packing uniform.
+- **Occlusion:** grass behind hills, trees and buildings is the largest avoidable cost at the forest edge. Node-level HiZ
+  is cheap (one texture fetch per node at the right mip). The grass is drawn after terrain and trees (as now), so the
+  depth buffer of the current frame also rejects grass fragments early.
+- **Shadows:** the nearest cascade runs the same selection with the light's frustum (no HiZ), and only leaves within the
+  splat-shadow distance.
+
+**Ordering, not sorting.** The stochastic path needs no per-splat sort ([09](../09-gaussian-splatting.md)); order
+matters only for early depth rejection and is coarse:
+
+- **Leaves front to back:** the selection writes leaves into distance buckets (e.g. 16 rings, log-spaced) and the
+  indirect list is the concatenation of the buckets: a counting sort of a few thousand entries, no full sort. Near
+  grass is rasterised first, so the far grass behind it fails the depth test before shading.
+- **Inside a leaf:** tufts in stratified order with the traversal direction picked from the view direction (four
+  quadrant orders), so tufts nearer the camera come first; inside a tuft, blades and chain segments root → tip are
+  emitted in an order chosen by the view side (two variants), cheap and good enough.
+- **Front-to-back is what makes overdraw affordable:** a fragment that fails the early depth test costs almost
+  nothing; one that passes runs the Gaussian test and, if kept, the shading. With a depth-ordered stream the shaded
+  fragments per pixel approach one per visible layer.
+
+**Shading once per pixel (next lever, after this plan).** If shading dominates after the ordering is in place, the
+splats write only depth + splat id (`vis64` kind 5 of [05](../05-frame-pipeline.md)) and a resolve pass shades each pixel
+once: cost independent of overdraw. Not in this plan, but the data layout keeps splat ids addressable for it.
+
+**Counters to measure all this** (overlay and `--frames` summary): nodes visited / visible / occluded, tufts per LOD,
+splats emitted, and fragment-shader invocations from a pipeline-statistics query (`VK_QUERY_TYPE_PIPELINE_STATISTICS`,
+plus task / mesh invocations from `VK_EXT_mesh_shader`), so overdraw and the effect of the ordering are numbers,
+not guesses.
+
 ### Budget derivation (meadow, standing, ~90° horizontal FOV)
 
 | Ring | Visible ground | Tufts (88 / m², v1 thinning) | LOD | Splats |
@@ -134,7 +187,7 @@ measure the real ms-per-splat and ms-per-overdraw curves before the look is tune
 | File | Contents |
 |---|---|
 | `src/grass_splats.cpp` | dummy tuft generator (4 LODs), GPU buffers, pipelines, per-frame record; `.splats` export for the editor |
-| `shaders/grass_splats.slang` | `as_gs` (cells → tufts, same hash / densities as `as_gc`), `ms_gs` (tuft LOD choice, wind, EWA quads), `fs_gs` (stochastic test, material shading, motion) |
+| `shaders/grass_splats.slang` | `cs_gs_select` (ground quadtree: frustum, distance, HiZ, distance buckets → indirect leaf list), `as_gs` (leaf → tufts, same hash / densities as `as_gc`, tuft packing), `ms_gs` (LOD, morph, wind, EWA quads), `fs_gs` (stochastic test, material shading, motion) |
 
 **Modified**
 
@@ -146,6 +199,10 @@ measure the real ms-per-splat and ms-per-overdraw curves before the look is tune
 - `src/viewer.cpp` — draw after the ground cover (`:619`), before the sky; in splat mode the impostor dispatch
   (`pipe_imp`) is not recorded; timestamp query; overlay line.
 - `src/platform_sdl.cpp` — key **M**, `--coversplats`, help text.
+- `src/vk.cpp`, `src/vk_functions.cpp` — compute pipelines and dispatch, `vkCmdDrawMeshTasksIndirectCountEXT`,
+  pipeline-statistics queries (whatever of these does not exist yet).
+- **Depth pyramid (HiZ)** — new shared infrastructure: a compute pass building min/max mips of the previous frame's
+  depth after the scene pass; reprojected test in the selection. The trees can use it too (06 §5.13 step 3).
 - `src/vr.cpp`, `build.sh`, `build.bat` — include and shader entry points.
 - `docs/06-vegetation.md` (§5.14 + a new subsection), `docs/09-gaussian-splatting.md` — results, measured numbers.
 
@@ -155,17 +212,20 @@ measure the real ms-per-splat and ms-per-overdraw curves before the look is tune
    and LOD reductions in all four presentations.
 2. **Raw splat raster.** Mesh-shader quads, stochastic test, unlit albedo, LOD 0 everywhere, no wind. Measure ms
    against splat count (sweep 20 / 60 / 120 splats per tuft) and the overdraw heatmap at the three cameras.
-3. **Placement + LOD.** Same hash and densities as v1, mid-range thinning with scale compensation, 4 LODs built by
+3. **Partitioning + ordering.** Ground quadtree selection with indirect launch, distance buckets, front-to-back
+   order; then HiZ occlusion (depth pyramid of the previous frame, reprojected). Counters in the overlay. Compare
+   fragment invocations and ms with the order reversed (back to front) to measure what the ordering buys.
+4. **Placement + LOD.** Same hash and densities as v1, mid-range thinning with scale compensation, 4 LODs built by
    merging with parent indices, morph bands between them, near → far order. Measure; this is where the ≤ 1.5 ms
    budget is decided.
-4. **Shading.** Material lighting, cascaded shadow lookup, greenness recolour; compare against v1 at the same camera
+5. **Shading.** Material lighting, cascaded shadow lookup, greenness recolour; compare against v1 at the same camera
    (screenshots side by side).
-5. **Far model, impostors off.** Cells, flat opaque splats from the habitat mix; tuft LOD 3 splats morph into them at
+6. **Far model, impostors off.** Cells, flat opaque splats from the habitat mix; tuft LOD 3 splats morph into them at
    20–30 m, and they morph into the terrain's top view at 100–120 m; compare against v1 impostors at the same cameras (ms, stability while
    walking, look at both hand-overs).
-6. **Wind + motion vectors.** Check TAA for smearing while walking and in wind.
-7. **Shadows cast by splats** (nearest cascade), then a pass over the remaining budget.
-8. **Docs and numbers.**
+7. **Wind + motion vectors.** Check TAA for smearing while walking and in wind.
+8. **Shadows cast by splats** (nearest cascade), then a pass over the remaining budget.
+9. **Docs and numbers.**
 
 ## Verification
 
@@ -183,6 +243,9 @@ build/vr data/cooked/terrain.vrh --cam 709030 5511060 0 300 -4 --stance 0 --fram
   (overlay / timestamps).
 - **Stability:** TAA converges within ~8 frames standing still; no shimmer when walking (record with `--shot` series);
   LOD morphs without pops (record a slow walk away from a tuft and compare frames at each band edge).
+- **Partitioning:** task workgroups launched ≈ visible leaves (no idle groups); node counts stay roughly constant
+  when the camera rises; fragment-shader invocations per pixel in the grass area front to back vs back to front
+  (expected several × fewer); occluded leaves at the forest edge counted and not drawn.
 - **Validation layer clean** (`--validation`); the mode is unavailable, not broken, without `VK_EXT_mesh_shader`.
 
 ## Asset questions (separate investigation, before the dummy is replaced)
