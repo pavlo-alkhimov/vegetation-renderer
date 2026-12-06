@@ -7,6 +7,8 @@ side views (3–25 m), hemi-octahedral impostors (to 120 m) and a baked top view
 in which the **grass** is drawn as Gaussian splats, switchable at runtime against v1, at **≥ 100 FPS** (≤ 10.0 ms
 GPU) on the current setup (RTX 4060, 1920 × 1080).
 
+In this mode no impostors are used: the far range gets its own low-frequency splat model.
+
 The grass asset itself is a separate investigation (§ "Asset questions" below). Until it is done, a **dummy grass
 model** with a realistic splat budget stands in for it, generated in code.
 
@@ -40,8 +42,9 @@ Consequences for the target:
 
 | Question | Choice | Why |
 |---|---|---|
-| What becomes splats | the two grass species (`grass_medium_01/02`), near + mid range (0–25 m) | they are 88 of ~94 instances / m² in meadows; herbs, nettle, fern stay v1 meshes / stripes for now |
-| Far range | keep v1 impostors (25–120 m) and the baked top view | already cheap; rebaking them from splats is a later step so near / far match |
+| What becomes splats | the two grass species (`grass_medium_01/02`), near + mid range (0–25 m) | they are 88 of ~94 instances / m² in meadows; herbs, nettle, fern stay v1 meshes / stripes in their near / mid ranges for now |
+| Far range | **no impostors in this mode.** A separate **far model** (25–120 m): per ground cell a few wide, flat, fairly opaque splats carrying the habitat's mean colour, height and coverage, without blade-level detail (no high-frequency noise to resolve); it stands for the whole habitat mix (grasses and herbs), so the v1 impostor pass is skipped entirely | one representation family from 0 to 120 m, no view snapping, real lighting; low frequency keeps the stochastic coverage stable at distance ([09](../09-gaussian-splatting.md) "uniformly low α" failure mode avoided by opaque splats) |
+| Beyond 120 m | the baked top view on the terrain stays (it is terrain shading, not an impostor) | the far model fades into it; rebaking the top view from the splat models is a later step |
 | Rendering | stochastic opaque splats: per fragment `α = o·G(d)`, keep if `α > ξ`, ξ = blue noise ⊕ hash(splat id); writes colour, depth, motion; TAA averages | the [09](../09-gaussian-splatting.md) runtime decision; no sort, fits the existing forward pass, exact motion vectors |
 | Raster | task + mesh shader like `ground_cover.slang`: task shader per cell places tufts by the same hash and densities, mesh shader emits one quad (4 vertices, 2 triangles) per splat, 64 splats per workgroup | same placement as v1 (A/B shows only the representation change), mesh-shader path already required for ground cover |
 | Projection | EWA 2D covariance per splat in the mesh shader (with the editor's Jacobian clamp), quad to the α ≥ 1/255 radius | proven in the splat editor; clamp avoids screen-filling splats beside the camera |
@@ -69,18 +72,27 @@ browser editor; later the real asset replaces the generator with a loader of the
 
 Hardness: Gaussian edge mode (h = 0) first; generalized / cut-off modes from the editor are a later experiment.
 
+**Far model (25–120 m), separate from the tuft LODs.** Ground cells of 2 m (4 m beyond 60 m) on the same hash grid as
+the placement; per cell 3–4 flat splats lying in the sward surface (normal tilted up to ~30° from vertical, seeded),
+sized to overlap their neighbours, opacity high (≥ 0.8) so the coverage is stable without much TAA work. Colour, height
+and coverage come from the habitat weights of the vegetation mask (the same mix the v1 densities describe) and from
+`meadow_height` / `meadow_dryness` / greenness, so it matches the near grass on average. Between 20 and 30 m the
+tuft LODs and the far model crossfade stochastically (per tuft / per cell dither); between 100 and 120 m the far model
+fades into the terrain's top view.
+
 ### Budget derivation (meadow, standing, ~90° horizontal FOV)
 
 | Ring | Visible ground | Tufts (88 / m², v1 thinning) | LOD | Splats |
 |---|---|---|---|---|
 | 0–3 m | ~7 m² | ~0.6 k | 0 | ~40 k |
 | 3–10 m | ~73 m² | ~6.4 k | 1 | ~155 k |
-| 10–25 m | ~420 m² | ~9 k (thinned) | 2 | ~55 k |
-| **total** | | **~16 k** | | **~250 k** |
+| 10–25 m | ~420 m² | ~9 k (thinned) | 2–3 | ~55 k |
+| 25–120 m | ~11 000 m² | ~1.6 k cells of 2–4 m | far model | ~6 k |
+| **total** | | | | **~260 k** |
 
-250 k splats are cheap in the geometry stage; the cost is **fragments × overdraw**, worst when prone (eye 0.35 m:
-near blades cover the lower half of the screen several layers deep). Working budget: ≤ 1.5 ms for the splat grass,
-leaving ≤ 0.5 ms for the remaining v1 species and impostors in the meadow. Step 2 sweeps the dummy's splat count to
+260 k splats are cheap in the geometry stage; the cost is **fragments × overdraw**, worst when prone (eye 0.35 m:
+near blades cover the lower half of the screen several layers deep). Working budget: ≤ 1.5 ms for the splat grass
+and far model, leaving ≤ 0.5 ms for the remaining v1 species (near / mid only; no impostor pass in this mode). Step 2 sweeps the dummy's splat count to
 measure the real ms-per-splat and ms-per-overdraw curves before the look is tuned.
 
 ## Work
@@ -98,8 +110,9 @@ measure the real ms-per-splat and ms-per-overdraw curves before the look is tune
   RGBA8, roughness / transmission / blade / LOD bytes), `GsScene { splats, lod_offset[4], lod_count[4] }`, pointer in
   `PushConstants`.
 - `shaders/ground_cover.slang` — in splat mode `as_gc` skips the two grass species (one flag in `FrameConstants`), so
-  the remaining species keep their v1 path unchanged.
-- `src/viewer.cpp` — draw after the ground cover (`:619`), before the sky; timestamp query; overlay line.
+  the remaining species keep their v1 near / mid path unchanged.
+- `src/viewer.cpp` — draw after the ground cover (`:619`), before the sky; in splat mode the impostor dispatch
+  (`pipe_imp`) is not recorded; timestamp query; overlay line.
 - `src/platform_sdl.cpp` — key **M**, `--coversplats`, help text.
 - `src/vr.cpp`, `build.sh`, `build.bat` — include and shader entry points.
 - `docs/06-vegetation.md` (§5.14 + a new subsection), `docs/09-gaussian-splatting.md` — results, measured numbers.
@@ -114,9 +127,12 @@ measure the real ms-per-splat and ms-per-overdraw curves before the look is tune
    stochastic crossfade, near → far order. Measure; this is where the ≤ 1.5 ms budget is decided.
 4. **Shading.** Material lighting, cascaded shadow lookup, greenness recolour; compare against v1 at the same camera
    (screenshots side by side).
-5. **Wind + motion vectors.** Check TAA for smearing while walking and in wind.
-6. **Shadows cast by splats** (nearest cascade), then a pass over the remaining budget.
-7. **Docs and numbers.**
+5. **Far model, impostors off.** Cells, flat opaque splats from the habitat mix, crossfade 20–30 m with the tuft
+   LODs and 100–120 m into the top view; compare against v1 impostors at the same cameras (ms, stability while
+   walking, look at both hand-overs).
+6. **Wind + motion vectors.** Check TAA for smearing while walking and in wind.
+7. **Shadows cast by splats** (nearest cascade), then a pass over the remaining budget.
+8. **Docs and numbers.**
 
 ## Verification
 
@@ -129,8 +145,9 @@ build/vr data/cooked/terrain.vrh --cam 709030 5511060 0 300 -4 --stance 0 --fram
 
 - **Performance (acceptance):** both meadow cameras ≤ 10.0 ms GPU average with `--coversplats`; report the forest
   edge and the v1 numbers of the same run next to them.
-- **A/B:** same frame, key M; coverage and colour of the meadow comparable to v1 (screenshots), no visible seam at the
-  25 m hand-over to impostors.
+- **A/B:** same frame, key M; coverage and colour of the meadow comparable to v1 (screenshots); no visible seam at
+  the 20–30 m hand-over from tufts to the far model or at 100–120 m into the top view; no impostor draw in splat mode
+  (overlay / timestamps).
 - **Stability:** TAA converges within ~8 frames standing still; no shimmer when walking (record with `--shot` series);
   LOD crossfade without pops.
 - **Validation layer clean** (`--validation`); the mode is unavailable, not broken, without `VK_EXT_mesh_shader`.
@@ -145,4 +162,5 @@ build/vr data/cooked/terrain.vrh --cam 709030 5511060 0 300 -4 --stance 0 --fram
 3. **How many versions:** number of LODs, splats per LOD, and whether LODs are authored, merged automatically or
    pruned by contribution ([16](../16-splat-count-reduction.md)).
 4. **What each splat carries:** material parameters, blade / bone index for wind, season and dryness response.
-5. **Far field:** whether impostors and the baked top view are rebaked from the splat models.
+5. **Far model:** authored per habitat, or derived from the near models (merging / averaging, [16](../16-splat-count-reduction.md));
+   whether the terrain's top view is rebaked from the splat models.
