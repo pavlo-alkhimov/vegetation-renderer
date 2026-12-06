@@ -352,6 +352,44 @@ and an average meadow height; stripes show the same two side views from every di
 mirrored); the terrain does not cast shadows; TAA works on display-referred colour; placement ignores slope and the
 terrain normal.
 
+### 5.15 Grass as Gaussian splats: a second ground-cover mode (implemented, M0d)
+
+Plan: [plans/grass-splats.md](plans/grass-splats.md). Key **M** (or `--coversplats`) switches the two meadow grasses
+from the scanned meshes / stripes / impostors of §5.14 to Gaussian splats; the herbs (nettle, fern, dandelion, …) keep
+their v1 near and mid range, and **no impostors** are drawn in this mode. Code: [`grass_splats.cpp`](../src/grass_splats.cpp),
+[`grass_splats.slang`](../shaders/grass_splats.slang).
+
+| Part | Implementation |
+|---|---|
+| Model (dummy until the asset investigation) | 8 tuft variants generated at load with the splat editor's construction rules: 10 blades × 6 elongated flat splats along quadratic Béziers (60 splats); coarser levels by Ward clustering with moment matching (mean, covariance of the mixture, ink-preserving opacity): 24, 6, 2 splats; each splat stores its parent in the next level. 46 KB in total. `--export-grass f.splats` writes them for the browser editor |
+| Far model, 30–120 m | per 2.4 m ground cell 4 wide, flat, opaque splats with the habitat's mean colour, height and coverage (same functions as the terrain); no blade detail |
+| Placement | every frame on the GPU, nothing stored: 0.6 m base cells with 32 nested slots (88.9 / m², the meshes' meadow grass density); thinning with distance drops slots from the end, each fading out first; habitat densities from the vegetation mask |
+| Partitioning | ground quadtree selected on the CPU (interim, like the terrain): leaves of 1.2 m near, growing with distance so a task workgroup gets ~100 tufts; 9.6 m far-model leaves; the 30 m boundary resolved at far-cell granularity. Leaves sorted front to back |
+| Occlusion | depth pyramid of the last frame (R32F, half resolution, 11 mips, built with full-screen passes after TAA); each leaf's box tested in the task shader with the previous view. Fires behind slopes (316 of ~450 leaves in a prone view uphill); open meadows stay fully visible |
+| Levels | by projected tuft height (160 / 60 / 30 px) and forced to the coarsest level by 20 m; **transitions morph each splat into its parent** (mean, covariance, colour lerp; coverage of the n children as 1 − (1 − c)^(1/n) so they cover exactly like the parent when they coincide), then the parent replaces them. The coarsest tuft level morphs into the far model between 20 and 30 m, with thinning down to ~2 tufts per far splat in that band; the far model flattens into the terrain's top view at 100–120 m |
+| Raster | task shader per leaf → mesh shader, one quad per splat (64 per workgroup), EWA projection with the Jacobian clamp; lit once per splat (sun, shadow lookup at the centre, sky, fog); fragment: stochastic coverage against interleaved gradient noise + per-splat offset, opaque output, TAA averages ([09](09-gaussian-splatting.md)) |
+| Wind, motion | tuft bend from the gust function as the meshes; motion vectors per splat centre |
+
+Measured (RTX 4060, 1080p, `--frames 300 --novsync`, median of 3 interleaved runs; this session's tree times were ~0.5 ms higher than in §5.14), GPU ms:
+
+| Camera | v1 meshes | Splat mode | of which grass splats | herbs (v1) |
+|---|---|---|---|---|
+| meadow, prone | 10.70 | **9.04** (111 FPS) | 0.90 | 0.16 |
+| meadow, standing | 11.18 | **9.89** (101 FPS) | 1.35 | 0.13 |
+| forest edge, standing | 18.44 | 13.30 | 1.52 | 0.86 |
+
+The forest edge is limited by the trees (7.1 ms) and terrain; 100 FPS there needs the tree culling step of §5.13.
+
+What the cost consists of (standing meadow, trees off, grass splats alone): task shaders 0.04 ms, plus mesh shaders without
+raster 0.22 ms, plus opaque quads 0.47 ms, with the stochastic test 1.99 ms. Stochastic coverage is overdraw-bound: a
+fragment that is not kept lets the splats behind it through, so early depth rejection only works behind kept fragments.
+What helped: dropping coverage below 8 % so quads end at ~2.2 σ instead of 3 σ (1.99 → 1.18 ms); front-to-back leaf
+order (back to front costs ~2×). What did not: conservative depth output instead of discard (4.1 ms, worse).
+
+Not done yet: splats in the shadow pass (the grass casts no shadow in this mode), a real grass asset and its colour
+calibration (the dummy reads paler and more lawn-like than the scans), GPU-side quadtree selection, shading once per
+pixel (`vis64`).
+
 ## 6. Research items and watch list
 
 - Switch point between foliage DAG simplification and voxels; aggregate-aware simplification of leaf clusters.

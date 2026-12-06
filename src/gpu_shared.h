@@ -46,6 +46,8 @@ struct TerrainNode {
 #define TEX_DEPTH   66      // depth (D32, reversed Z),
 #define TEX_HISTORY 67      // TAA history, 2 images (ping-pong): TEX_HISTORY + 0/1
 #define TEX_FROZEN  69      // gallery background: the last world frame
+#define TEX_HIZ     70      // depth pyramid of the last frame (R32F, farthest depth per texel = min in reversed Z), one
+#define HIZ_MAX_MIPS 12     // slot per mip: TEX_HIZ + m; mip 0 = half the screen
 
 // Samplers (bindless sampler array).
 #define SAMPLER_LINEAR_CLAMP 0
@@ -168,6 +170,68 @@ struct GcScene {                 // static, written once at load
     u32 pad;
 };
 
+// Grass as Gaussian splats (docs/plans/grass-splats.md): a second ground-cover mode. Tufts of splats near the camera,
+// a separate low-frequency far model of flat splats per ground cell, no impostors. Stochastic opaque splats (docs/09):
+// a fragment is kept if the Gaussian's alpha exceeds a per-pixel threshold; TAA averages. LOD transitions morph every
+// splat into its parent in the next coarser level, so only one set is drawn at any distance.
+#define GS_LODS          4
+#define GS_MAX_VARIANTS  8
+#define GS_MAX_LEAVES    8192
+#define GS_BASE_CELL     0.6     // m: placement grid (as ground-cover layer 0), GS_SLOTS candidates per cell
+#define GS_SLOTS         32
+#define GS_TASK_TUFTS    192     // tufts per task workgroup (one quadtree leaf)
+#define GS_GROUP_SPLATS  64      // splats per mesh workgroup (4 vertices, 2 triangles each)
+#define GS_FAR_START     20.0    // m (x distance factor): tufts' coarsest level morphs into the far model ...
+#define GS_FAR_END       30.0    // ... until here; beyond only the far model
+#define GS_FAR_CELL      2.4     // m: far-model cell (4 flat splats each)
+#define GS_FADE_START    100.0   // m: the far model flattens onto the terrain's top view ...
+#define GS_FADE_END      120.0   // ... and is gone here
+#define GS_LEAF_TUFTS    0u
+#define GS_LEAF_FAR      1u
+#define GS_NO_PARENT     0xffffffffu
+
+struct GsSplat {                 // 64 B, model space of a tuft (metres at scale 1, y up, base at the origin)
+    f32 x, y, z;
+    u32 color;                   // rgb albedo (sRGB 8 bit), a = opacity
+    f32 c00, c01, c02, c11, c12, c22;   // covariance (m²)
+    u32 parent;                  // index (into the splat array) of the parent in the next coarser level; GS_NO_PARENT
+    u32 attr;                    // children (as a parent) 0-7 | wind weight 8-15 | blade 16-23
+    u32 normal;                  // snorm 10:10:10, the shortest axis
+    u32 pad[3];
+};
+
+struct GsVariant {               // one tuft variant: GS_LODS levels, each a run of splats
+    u32 first[GS_LODS];
+    u32 count[GS_LODS];
+    v4 info;                     // x = height (m at scale 1), y = radius, zw unused
+};
+
+struct GsLeaf {                  // one quadtree leaf this frame, front to back
+    f32 x, z;                    // terrain-local metres of the min corner
+    f32 size;                    // m
+    u32 kind;                    // GS_LEAF_*
+};
+
+struct GsStats {                 // GPU counters, host-visible, zeroed by the CPU before the frame
+    u32 tufts[GS_LODS];
+    u32 splats;                  // tuft splats emitted
+    u32 far_splats;
+    u32 leaves;                  // task workgroups that produced work
+    u32 occluded;                // leaves rejected by the depth pyramid
+};
+
+struct GsScene {                 // per frame (upload buffer)
+    GPU_PTR(GsSplat) splats;
+    GPU_PTR(GsVariant) variants;
+    GPU_PTR(GsLeaf) leaves;
+    GPU_PTR(GsStats) stats;
+    u32 variant_count;
+    u32 leaf_count;
+    u32 hiz_tex;                 // bindless index of the depth pyramid (previous frame), 0 = none
+    u32 hiz_mips;
+    v4 hiz_size;                 // xy = mip 0 size (px), zw unused; projection: ViewConstants.prev_view_proj
+};
+
 struct VegScene {                   // static, written once at load
     GPU_PTR(TreeInstance) instances;
     GPU_PTR(TreeType) types;
@@ -231,6 +295,8 @@ struct FrameConstants {
     u32 gallery;            // 1: gallery cell (single element at the origin, forced representation)
     u32 gallery_rep;        // ground cover: 0-2 mesh LOD, 3 stripe, 4 impostor, 5 blend (mesh + stripe + impostor);
                             // trees: LOD 0-3
+    u32 grass_splats;       // 1: grass as Gaussian splats (the meshes skip the meadow grasses, no impostors)
+    u32 frame_index;        // increments every frame (stochastic patterns)
 };
 
 // Overlay (top right): FPS, FPS graph, key list. One quad; text and graph are evaluated in the fragment shader.
@@ -261,4 +327,5 @@ struct PushConstants {
     GPU_PTR(OverlayData) overlay;
     GPU_PTR(ViewConstants) view;
     GPU_PTR(GcScene) gc;
+    GPU_PTR(GsScene) gs;
 };

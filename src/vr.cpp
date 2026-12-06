@@ -20,6 +20,7 @@
 #include "ground_cover.cpp"
 #include "shadows.cpp"
 #include "overlay.cpp"
+#include "grass_splats.cpp"
 #include "gallery.cpp"
 #include "viewer.cpp"
 #include "platform_sdl.cpp"

@@ -62,6 +62,7 @@ void as_gc(uint tid : SV_GroupThreadID, uint3 gid : SV_GroupID)
         for (uint s = 0; s < ps.species_count; s++) {
             GcSpecies sp = ps.species[s];
             if ((sp.shape.z <= GC_TALL_REACH) != (layer == 0)) continue;
+            if (f.grass_splats != 0 && (uint(sp.habitat.w) & 2u) != 0) continue;   // meadow grasses drawn as splats
             acc += dot(sp.habitat.xyz, hab) * slot_area;
             if (sel < 0 && u < acc) sel = int(s);
         }

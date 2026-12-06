@@ -7,7 +7,8 @@
 #define UPLOAD_BYTES (4u << 20)     // per frame in flight, layout below
 #define UPLOAD_VIEWS_OFFSET 1024    // FrameConstants at 0 (<= 1 KB), then ViewConstants[MAX_VIEWS]
 #define UPLOAD_NODES_OFFSET 4096    // TerrainNode array, then TreeChunk array (vegetation.cpp), then OverlayData
-#define GPU_TIMESTAMPS 7            // frame start, after shadows, terrain, trees, ground cover, sky + TAA; frame end
+#define GPU_TIMESTAMPS 8            // frame start, after shadows, terrain, trees, ground-cover meshes, impostors / grass splats,
+                                    // sky + TAA; frame end
 #define GPU_PASSES (GPU_TIMESTAMPS - 2)
 
 #define VK_CHECK(x) do { VkResult r_ = (x); if (r_ != VK_SUCCESS) FATAL("%s:%d: %s = %d", __FILE__, __LINE__, #x, (int)r_); } while (0)
@@ -69,6 +70,12 @@ typedef struct {
     VkTarget frozen;            // gallery background: copy of the last world frame (TEX_FROZEN)
     bool frozen_valid;          // false after (re)creation
     bool history_valid;         // false after (re)creation: the next frame starts TAA from scratch
+    // Depth pyramid (occlusion culling): R32F, mip 0 = half the screen, farthest depth of each 2 x 2 (TEX_HIZ + mip).
+    VkImage hiz_image;
+    VkDeviceMemory hiz_memory;
+    VkImageView hiz_views[HIZ_MAX_MIPS];
+    u32 hiz_mips;
+    VkExtent2D hiz_extent;
 
     VkFrame frames[FRAMES_IN_FLIGHT];
     u64 frame_index;
@@ -511,6 +518,9 @@ static void vk_destroy_swapchain_resources(Vk* vk)
         vkDestroyImage(vk->device, targets[i]->image, NULL);
         vkFreeMemory(vk->device, targets[i]->memory, NULL);
     }
+    for (u32 m = 0; m < vk->hiz_mips; m++) vkDestroyImageView(vk->device, vk->hiz_views[m], NULL);
+    vkDestroyImage(vk->device, vk->hiz_image, NULL);
+    vkFreeMemory(vk->device, vk->hiz_memory, NULL);
 }
 
 static VkTarget vk_target(Vk* vk, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, VkExtent2D extent)
@@ -615,6 +625,33 @@ static bool vk_create_swapchain(Vk* vk, u32 width, u32 height)
         vk->history[i] = vk_target(vk, SCENE_FORMAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | sampled,
                                    VK_IMAGE_ASPECT_COLOR_BIT, extent);
     vk->frozen = vk_target(vk, SCENE_FORMAT, VK_IMAGE_USAGE_TRANSFER_DST_BIT | sampled, VK_IMAGE_ASPECT_COLOR_BIT, extent);
+    {
+        vk->hiz_extent = {MAX(extent.width / 2, 1u), MAX(extent.height / 2, 1u)};
+        u32 mips = 0;
+        while ((MAX(vk->hiz_extent.width, vk->hiz_extent.height) >> mips) > 0 && mips < HIZ_MAX_MIPS) mips++;
+        vk->hiz_mips = mips;
+        VkImageCreateInfo ici = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ici.imageType = VK_IMAGE_TYPE_2D;
+        ici.format = VK_FORMAT_R32_SFLOAT;
+        ici.extent = {vk->hiz_extent.width, vk->hiz_extent.height, 1};
+        ici.mipLevels = mips;
+        ici.arrayLayers = 1;
+        ici.samples = VK_SAMPLE_COUNT_1_BIT;
+        ici.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | sampled;
+        VK_CHECK(vkCreateImage(vk->device, &ici, NULL, &vk->hiz_image));
+        VkMemoryRequirements req;
+        vkGetImageMemoryRequirements(vk->device, vk->hiz_image, &req);
+        vk->hiz_memory = vk_alloc(vk, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, false);
+        VK_CHECK(vkBindImageMemory(vk->device, vk->hiz_image, vk->hiz_memory, 0));
+        for (u32 m = 0; m < mips; m++) {
+            VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vi.image = vk->hiz_image;
+            vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            vi.format = VK_FORMAT_R32_SFLOAT;
+            vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, m, 1, 0, 1};
+            VK_CHECK(vkCreateImageView(vk->device, &vi, NULL, &vk->hiz_views[m]));
+        }
+    }
     // Every frame target is sampled in SHADER_READ_ONLY_OPTIMAL; frames transition them from and back to it.
     VkCommandBuffer cmd = vk_begin_once(vk);
     vk_image_barrier(cmd, vk->depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, VK_PIPELINE_STAGE_2_NONE, 0, VK_IMAGE_LAYOUT_UNDEFINED,
@@ -623,7 +660,10 @@ static bool vk_create_swapchain(Vk* vk, u32 width, u32 height)
     for (u32 i = 0; i < 5; i++)
         vk_image_barrier(cmd, colour[i]->image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, VK_PIPELINE_STAGE_2_NONE, 0, VK_IMAGE_LAYOUT_UNDEFINED,
                          VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    vk_image_barrier(cmd, vk->hiz_image, VK_IMAGE_ASPECT_COLOR_BIT, 0, vk->hiz_mips, VK_PIPELINE_STAGE_2_NONE, 0, VK_IMAGE_LAYOUT_UNDEFINED,
+                     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     vk_end_once(vk);
+    for (u32 m = 0; m < vk->hiz_mips; m++) vk_bind_texture(vk, TEX_HIZ + m, vk->hiz_views[m]);
     vk_bind_texture(vk, TEX_SCENE, vk->scene.view);
     vk_bind_texture(vk, TEX_MOTION, vk->motion.view);
     vk_bind_texture(vk, TEX_DEPTH, vk->depth.view);

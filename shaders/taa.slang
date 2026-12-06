@@ -96,3 +96,37 @@ TaaOut fs_taa(float4 pos : SV_Position)
     o.history = float4(result, 1.0);
     return o;
 }
+
+// Depth pyramid for occlusion culling (grass splats): mip m = farthest depth (min, reversed Z) of each 2 x 2 texels of
+// mip m - 1, mip 0 from the depth buffer at half resolution; odd sizes fold the last row / column in. One full-screen
+// triangle per mip; the mip index comes from the vertex index (firstVertex = 3 m).
+struct HizVsOut {
+    float4 pos : SV_Position;
+    nointerpolation uint mip : MIP;
+};
+
+[shader("vertex")]
+HizVsOut vs_hiz(uint vid : SV_VulkanVertexID)
+{
+    HizVsOut o;
+    uint k = vid % 3u;
+    float2 ndc = float2((k << 1) & 2, k & 2) * 2.0 - 1.0;
+    o.pos = float4(ndc, 0.0, 1.0);
+    o.mip = vid / 3u;
+    return o;
+}
+
+[shader("fragment")]
+float fs_hiz(HizVsOut i) : SV_Target
+{
+    Texture2D src = g_textures[i.mip == 0u ? TEX_DEPTH : TEX_HIZ + i.mip - 1u];
+    uint w, h;
+    src.GetDimensions(w, h);
+    int2 last = int2(w, h) - 1;
+    int2 s0 = int2(i.pos.xy) * 2;
+    int2 e = int2((w & 1u) != 0u && s0.x + 2 == last.x ? 2 : 1, (h & 1u) != 0u && s0.y + 2 == last.y ? 2 : 1);
+    float m = 1e30;
+    for (int y = 0; y <= e.y; y++)
+        for (int x = 0; x <= e.x; x++) m = min(m, src.Load(int3(min(s0 + int2(x, y), last), 0)).x);
+    return m;
+}

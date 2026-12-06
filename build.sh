@@ -45,6 +45,10 @@ done
     -o build/shaders/veg_gc_imp_task.spv
 "$SLANGC" shaders/ground_cover.slang -target spirv -fvk-use-entrypoint-name -entry ms_gc_imp -stage mesh \
     -entry fs_gc_imp -stage fragment -entry fs_gc_imp_wire -stage fragment -o build/shaders/veg_gc_imp.spv
+"$SLANGC" shaders/grass_splats.slang -target spirv -fvk-use-entrypoint-name -entry as_gs -stage amplification \
+    -o build/shaders/veg_gs_task.spv
+"$SLANGC" shaders/grass_splats.slang -target spirv -fvk-use-entrypoint-name -entry ms_gs -stage mesh \
+    -entry fs_gs -stage fragment -o build/shaders/veg_gs.spv
 
 vk_cflags=""
 [[ -n "${VULKAN_SDK:-}" ]] && vk_cflags="-I$VULKAN_SDK/include"

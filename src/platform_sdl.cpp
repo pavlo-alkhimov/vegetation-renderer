@@ -17,6 +17,8 @@ static const char* USAGE =
     "  --gallery MODE            start in the plant gallery, view MODE 1-8; --galleryrep R (0-4), --galleryrows N, --galleryrow N,\n"
     "                            --gallerylayout L (0 grid, 1 levels, 2 blend), --gallerydist M (blend distance)\n"
     "  --treedist M              tree draw distance in m (default 3000); --coverdist F: ground-cover distance factor (default 1)\n"
+    "  --coversplats             grass as Gaussian splats (M toggles); --export-grass FILE.splats: write the grass model;\n"
+    "                            --noocclusion, --backtofront: A/B timing of the grass occlusion test and leaf order\n"
     "\n"
     "controls: click = capture mouse, Esc = release (again = quit), WASD move, Q/E down/up (Space = up),\n"
     "  Shift x8, Ctrl x1/8, wheel = speed, camera presets Z lying, X standing, F free (G toggles), C crouch, 1-4 shaded/LOD/contours/normals, L wireframe,\n"
@@ -68,6 +70,7 @@ static ViewerCommand map_key(SDL_Scancode sc)
     case SDL_SCANCODE_C: return CMD_STANCE_CROUCH;
     case SDL_SCANCODE_COMMA: return CMD_COVER_DIST_LESS;
     case SDL_SCANCODE_PERIOD: return CMD_COVER_DIST_MORE;
+    case SDL_SCANCODE_M: return CMD_TOGGLE_GRASS_SPLATS;
     default: return CMD_NONE;
     }
 }
@@ -84,6 +87,8 @@ int main(int argc, char** argv)
     i32 gallery_mode = 0, gallery_rep = 0, gallery_rows = 3, gallery_row = 0, gallery_layout = 0;
     f32 gallery_dist = 3.0f;
     f32 tree_dist = 3000.0f, cover_dist = 1.0f;
+    bool cover_splats = false, grass_occlusion = true, grass_back_to_front = false;
+    const char* grass_export = NULL;
     f64 cam_args[5] = {};
 #ifdef VR_DEBUG
     validation = true;
@@ -113,6 +118,10 @@ int main(int argc, char** argv)
         else if (!strcmp(argv[i], "--cover") && i + 1 < argc) cover_path = argv[++i];
         else if (!strcmp(argv[i], "--coverdist") && i + 1 < argc) cover_dist = CLAMP((f32)atof(argv[i + 1]), 0.5f, 8.0f), i++;
         else if (!strcmp(argv[i], "--treedist") && i + 1 < argc) tree_dist = (f32)atof(argv[++i]);
+        else if (!strcmp(argv[i], "--coversplats")) cover_splats = true;
+        else if (!strcmp(argv[i], "--noocclusion")) grass_occlusion = false;
+        else if (!strcmp(argv[i], "--backtofront")) grass_back_to_front = true;
+        else if (!strcmp(argv[i], "--export-grass") && i + 1 < argc) grass_export = argv[++i];
         else if (argv[i][0] == '-') { fputs(USAGE, stderr); return 1; }
         else terrain_path = argv[i];
     }
@@ -156,6 +165,7 @@ int main(int argc, char** argv)
     snprintf(shader_path, sizeof(shader_path), "%sshaders/", SDL_GetBasePath());
     veg_init(&v.veg, &v.terrain, &v.vk, shader_path);
     gc_init(&v.cover, &v.vk, cover_path, shader_path);
+    gs_init(&v.grass, &v.vk, shader_path, grass_export);
     viewer_init_post(&v, shader_path);
     shadows_init(&v.shadows, &v.vk, shader_path);
     gallery_init(&v.gallery, &v.vk, &v.cover, &v.veg, shader_path);
@@ -172,6 +182,9 @@ int main(int argc, char** argv)
     v.show_cover = cover;
     v.cover_wire = cover_wire && v.cover.wire;
     v.cover_dist = cover_dist;
+    v.grass_splats = cover_splats && v.grass.enabled;
+    v.grass.occlusion = grass_occlusion;
+    v.grass.back_to_front = grass_back_to_front;
     v.tree_dist = tree_dist;
 
     // Camera: --cam; else standing at the reference forest edge (meadow in front of a mixed stand, Grafenwoehr DGM1)
@@ -279,9 +292,9 @@ int main(int argc, char** argv)
         if ((f64)(now - title_time) / freq > 0.25) {
             const Camera* c = &v.cam;
             char title[384];
-            snprintf(title, sizeof(title), "vr %ux%u | %.2f ms, gpu %.2f (shadow %.2f terrain %.2f trees %.2f cover %.2f post %.2f) | %u trees in %u chunks, dist %.0f m | "
+            snprintf(title, sizeof(title), "vr %ux%u | %.2f ms, gpu %.2f (shadow %.2f terrain %.2f trees %.2f cover %.2f + %.2f post %.2f) | %u trees in %u chunks, dist %.0f m | "
                      "E %.0f N %.0f alt %.1f (+%.1f) | %.1f m/s %s%s",
-                     v.vk.extent.width, v.vk.extent.height, title_cpu_ms / title_frames, v.gpu_ms, v.gpu_pass_ms[0], v.gpu_pass_ms[1], v.gpu_pass_ms[2], v.gpu_pass_ms[3], v.gpu_pass_ms[4],
+                     v.vk.extent.width, v.vk.extent.height, title_cpu_ms / title_frames, v.gpu_ms, v.gpu_pass_ms[0], v.gpu_pass_ms[1], v.gpu_pass_ms[2], v.gpu_pass_ms[3], v.gpu_pass_ms[4], v.gpu_pass_ms[5],
                      v.veg.tree_candidates, v.veg.chunk_count, v.tree_dist,
                      th->origin_e + c->pos[0], th->origin_n + c->pos[2], c->pos[1], c->pos[1] - terrain_height(&v.terrain, c->pos[0], c->pos[2]),
                      c->speed, c->walk ? (c->stance == STANCE_PRONE ? "prone" : c->stance == STANCE_CROUCH ? "crouch" : "walk") : "fly", captured ? "" : " | click to look");
@@ -295,9 +308,14 @@ int main(int argc, char** argv)
     vkDeviceWaitIdle(v.vk.device);
     if (max_frames) viewer_print_camera(&v);
     if (frames > 1)
-        printf("%u frames at %ux%u: avg %.2f ms frame, %.2f ms gpu (shadow %.2f, terrain %.2f, trees %.2f, cover %.2f, post %.2f), %u patches, %u tree candidates\n",
+        printf("%u frames at %ux%u: avg %.2f ms frame, %.2f ms gpu (shadow %.2f, terrain %.2f, trees %.2f, cover %.2f + %s %.2f, post %.2f), %u patches, %u tree candidates\n",
                frames, v.vk.extent.width, v.vk.extent.height, sum_cpu_ms / (frames - 1), sum_gpu_ms / (frames - 1),
-               sum_pass_ms[0] / (frames - 1), sum_pass_ms[1] / (frames - 1), sum_pass_ms[2] / (frames - 1), sum_pass_ms[3] / (frames - 1), sum_pass_ms[4] / (frames - 1), v.node_count, v.veg.tree_candidates);
+               sum_pass_ms[0] / (frames - 1), sum_pass_ms[1] / (frames - 1), sum_pass_ms[2] / (frames - 1), sum_pass_ms[3] / (frames - 1), v.grass_splats ? "grass splats" : "impostors", sum_pass_ms[4] / (frames - 1), sum_pass_ms[5] / (frames - 1), v.node_count, v.veg.tree_candidates);
+    if (v.grass_splats && frames > 1) {
+        const GsStats* s = &v.grass.last;
+        printf("grass splats (last frame): %u leaves (%u far), tufts per level %u/%u/%u/%u, %u tuft splats, %u far splats, %u leaves occluded\n", v.grass.leaf_count,
+               v.grass.leaf_far, s->tufts[0], s->tufts[1], s->tufts[2], s->tufts[3], s->splats, s->far_splats, s->occluded);
+    }
     // Process exit releases the rest (no per-object teardown; docs/02 lifetime rules).
     SDL_DestroyWindow(window);
     SDL_Quit();

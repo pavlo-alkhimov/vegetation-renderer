@@ -1,5 +1,12 @@
 # Grass as Gaussian splats — a second ground-cover mode in `vr`
 
+**Status (December 2026): implemented**, results in [06 §5.15](../06-vegetation.md). Deviations from this plan: the
+quadtree is selected on the CPU (like the terrain) instead of a compute pass, and drawn with a direct mesh-task
+dispatch per leaf; the depth pyramid is built with full-screen fragment passes (no compute infrastructure yet); the
+fragment test drops coverage below 8 % to bound overdraw; the coarse-level morph uses coverage 1 − (1 − c)^(1/n) per
+child instead of a reduced opacity, and the tufts thin out to ~2 per far splat in the 20–30 m band. Not done: splat
+shadows (step 8), the real asset.
+
 ## Context
 
 Ground cover v1 ([06 §5.14](../06-vegetation.md)) draws Poly Haven scans as meshes (0–3 m), crossed stripes with baked

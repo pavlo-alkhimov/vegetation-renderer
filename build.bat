@@ -32,6 +32,10 @@ for %%v in (trees) do (
     -o build\shaders\veg_gc_imp_task.spv || exit /b 1
 %SLANGC% shaders\ground_cover.slang -target spirv -fvk-use-entrypoint-name -entry ms_gc_imp -stage mesh ^
     -entry fs_gc_imp -stage fragment -entry fs_gc_imp_wire -stage fragment -o build\shaders\veg_gc_imp.spv || exit /b 1
+%SLANGC% shaders\grass_splats.slang -target spirv -fvk-use-entrypoint-name -entry as_gs -stage amplification ^
+    -o build\shaders\veg_gs_task.spv || exit /b 1
+%SLANGC% shaders\grass_splats.slang -target spirv -fvk-use-entrypoint-name -entry ms_gs -stage mesh ^
+    -entry fs_gs -stage fragment -o build\shaders\veg_gs.spv || exit /b 1
 clang++ %COMMON% %OPT% -I"%VULKAN_SDK%\Include" -I"%SDL3_DIR%\include" src\vr.cpp -o build\vr.exe ^
     -L"%SDL3_DIR%\lib\x64" -lSDL3 -Xlinker /subsystem:console || exit /b 1
 copy /y "%SDL3_DIR%\lib\x64\SDL3.dll" build\ >nul

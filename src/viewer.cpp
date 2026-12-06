@@ -18,6 +18,7 @@ typedef enum {
     CMD_KEY_5, CMD_KEY_6, CMD_KEY_7, CMD_KEY_8,
     CMD_GALLERY, CMD_GALLERY_ROWS_LESS, CMD_GALLERY_ROWS_MORE, CMD_GALLERY_UP, CMD_GALLERY_DOWN, CMD_GALLERY_HOME,
     CMD_GALLERY_END, CMD_GALLERY_PAUSE, CMD_GALLERY_LEFT, CMD_GALLERY_RIGHT, CMD_GALLERY_REP, CMD_GALLERY_LAYOUT,
+    CMD_TOGGLE_GRASS_SPLATS,
 } ViewerCommand;
 
 typedef struct {
@@ -51,6 +52,7 @@ typedef struct {
     Terrain terrain;
     Vegetation veg;
     GroundCover cover;
+    GrassSplats grass;
     Shadows shadows;
     Overlay overlay;
     Gallery gallery;
@@ -59,6 +61,8 @@ typedef struct {
     bool wireframe;
     bool show_trees, show_cover, show_shadows;
     bool cover_wire;            // ground cover as wireframe
+    bool grass_splats;          // grass as Gaussian splats (docs/plans/grass-splats.md), M
+    bool hiz_valid;             // the depth pyramid holds the last frame (grass occlusion test)
     f32 tree_dist;              // m
     f32 cover_dist;             // ground-cover distance factor: scales all its ranges (meshes, impostors, terrain hand-over)
     f32 target_px;              // terrain triangle edge target (pixels)
@@ -66,6 +70,7 @@ typedef struct {
     // TAA: jitter sequence index; previous frame's camera (absolute) for motion vectors
     bool taa;
     VkPipeline pipe_taa;
+    VkPipeline pipe_hiz;        // depth pyramid (occlusion culling of the grass splats)
     u32 taa_frame;
     bool prev_valid;
     f64 prev_pos[3];
@@ -74,7 +79,7 @@ typedef struct {
     // Stats
     u32 node_count;
     f32 gpu_ms;                 // whole frame
-    f32 gpu_pass_ms[GPU_PASSES];    // shadows, terrain, trees, ground cover, post (sky + TAA)
+    f32 gpu_pass_ms[GPU_PASSES];    // shadows, terrain, trees, ground-cover meshes, impostors / grass splats, post (sky + TAA)
     const char* screenshot_path;
     u32 screenshot_counter;
     bool swapchain_dirty;
@@ -198,6 +203,7 @@ static void viewer_update(Viewer* v, const ViewerInput* in, f32 dt)
         case CMD_TOGGLE_OVERLAY: v->overlay.visible = !v->overlay.visible; break;
         case CMD_TOGGLE_TAA: v->taa = !v->taa; v->vk.history_valid = false; break;
         case CMD_TOGGLE_SHADOWS: v->show_shadows = !v->show_shadows; break;
+        case CMD_TOGGLE_GRASS_SPLATS: v->grass_splats = !v->grass_splats && v->grass.enabled; break;
         default: break;
         }
     }
@@ -298,6 +304,7 @@ static u32 viewer_overlay(Viewer* v, OverlayData* boxes)
         keybar_add(&bar, "G", "WALK/FREE");
         keybar_add(&bar, "T", "TREES %s", on[v->show_trees]);
         keybar_add(&bar, "B", "GROUND COVER %s", !v->cover.enabled ? "N/A" : on[v->show_cover]);
+        keybar_add(&bar, "M", "GRASS %s", !v->grass.enabled ? "MESHES (SPLATS N/A)" : v->grass_splats ? "SPLATS" : "MESHES");
         keybar_add(&bar, "-/=", "TREE DIST %.0f M", v->tree_dist);
         keybar_add(&bar, ",/.", "COVER DIST X%.2f", v->cover_dist);
         keybar_add(&bar, "1-4", "VIEW %s", VIEW_NAMES[v->debug_mode & 3]);
@@ -331,6 +338,13 @@ static u32 viewer_overlay(Viewer* v, OverlayData* boxes)
         overlay_begin(o, d, w, h);
         overlay_line(d, 0, NULL, "%.1f FPS  %.2f MS", o->fps, o->fps > 0 ? 1000.0f / o->fps : 0.0f);
         overlay_line(d, 1, NULL, "GPU %.2f MS", v->gpu_ms);
+        if (v->grass_splats && v->show_cover) {
+            const GsStats* s = &v->grass.last;
+            overlay_line(d, 2, NULL, "GRASS LEAVES %u (%u FAR)", v->grass.leaf_count, v->grass.leaf_far);
+            overlay_line(d, 3, NULL, "TUFTS %u/%u/%u/%u", s->tufts[0], s->tufts[1], s->tufts[2], s->tufts[3]);
+            overlay_line(d, 4, NULL, "SPLATS %uK + FAR %uK", s->splats / 1000, s->far_splats / 1000);
+            overlay_line(d, 5, NULL, "OCCLUDED LEAVES %u", s->occluded);
+        }
         char legend[OVERLAY_PANEL_COLS + 1];
         overlay_graph_legend(legend, OVERLAY_PANEL_COLS);
         overlay_line(d, 10, NULL, "%s", legend);
@@ -367,6 +381,10 @@ static void viewer_init_post(Viewer* v, const char* shader_dir)
     d.color_formats[0] = v->vk.swap_format;
     d.color_formats[1] = SCENE_FORMAT;
     v->pipe_taa = vk_create_pipeline(&v->vk, &d);
+    PipelineDesc dh = {m, "vs_hiz", "fs_hiz", VK_COMPARE_OP_ALWAYS, false, VK_CULL_MODE_NONE, VK_POLYGON_MODE_FILL};
+    dh.color_count = 1;
+    dh.color_formats[0] = VK_FORMAT_R32_SFLOAT;
+    v->pipe_hiz = vk_create_pipeline(&v->vk, &dh);
     vkDestroyShaderModule(v->vk.device, m, NULL);
 }
 
@@ -477,10 +495,14 @@ static bool viewer_render(Viewer* v)
     v3 gc = v->cover.enabled ? v->cover.grass_color : v3_make(0.11f, 0.15f, 0.05f);
     fc->cover = {gc.x, gc.y, gc.z, GC_GREENNESS};
     fc->veg_flags = (trees ? VEG_TREES : 0u) | (cover ? VEG_COVER : 0u);
+    bool grass_splats = cover && v->grass_splats && v->grass.enabled;
+    fc->grass_splats = grass_splats ? 1u : 0u;
+    fc->frame_index = (u32)vk->frame_index;
     vg->chunk_count = vg->tree_candidates = 0;
     if (trees)
         veg_select_trees(vg, &sel, origin, c->pos, v->tree_dist, (TreeChunk*)((u8*)f->upload.mapped + CHUNKS_OFFSET));
     if (cover) gc_frame(&v->cover, c->pos, v->cover_dist, fc);
+    if (grass_splats) gs_frame(&v->grass, vk, f, t, c->pos, origin, &views[0], v->cover_dist, v->hiz_valid && v->prev_valid && vk->history_valid);
     bool shadows = v->shadows.enabled && v->show_shadows && !gallery;
     if (shadows)
         shadows_frame(&v->shadows, vg, views, fc, cam, fwd, proj_x, proj_y, CAMERA_NEAR, origin, c->pos, (TreeChunk*)((u8*)f->upload.mapped + CHUNKS_OFFSET), trees);
@@ -498,7 +520,7 @@ static bool viewer_render(Viewer* v)
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->pipeline_layout, 0, 1, &vk->set, 0, NULL);
     PushConstants pcs = {f->upload.address, f->upload.address + nodes_offset, vg->scene.address, f->upload.address + CHUNKS_OFFSET,
                          f->upload.address + OVERLAY_OFFSET, f->upload.address + UPLOAD_VIEWS_OFFSET,
-                         v->cover.scene.address};
+                         v->cover.scene.address, f->upload.address + GS_SCENE_OFFSET};
     if (shadows)
         shadows_record(&v->shadows, vk, cmd, pcs, f->upload.address + UPLOAD_VIEWS_OFFSET, f->upload.address + CHUNKS_OFFSET, &v->cover,
                        trees, cover);
@@ -618,10 +640,21 @@ static bool viewer_render(Viewer* v)
     if (cover) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v->cover_wire ? v->cover.wire : v->cover.pipeline);
         vkCmdDrawMeshTasksEXT(cmd, v->cover.cells, v->cover.cells, GC_LAYERS);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v->cover_wire ? v->cover.wire_imp : v->cover.pipe_imp);
-        vkCmdDrawMeshTasksEXT(cmd, v->cover.imp_cells, v->cover.imp_cells, 1);
+        if (vk->timestamps) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT, f->queries, 4);
+        if (grass_splats) {                 // grass as splats: no impostors at all (docs/plans/grass-splats.md)
+            if (v->grass.leaf_count) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v->grass.pipeline);
+                vkCmdDrawMeshTasksEXT(cmd, v->grass.leaf_count, 1, 1);
+            }
+        } else {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v->cover_wire ? v->cover.wire_imp : v->cover.pipe_imp);
+            vkCmdDrawMeshTasksEXT(cmd, v->cover.imp_cells, v->cover.imp_cells, 1);
+        }
     }
-    if (vk->timestamps) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT, f->queries, 4);
+    if (vk->timestamps) {
+        if (!cover) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT, f->queries, 4);
+        vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT, f->queries, 5);
+    }
     if (!gallery) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, t->pipeline_sky);
         vkCmdDraw(cmd, 3, 1, 0, 0);
@@ -643,7 +676,35 @@ static bool viewer_render(Viewer* v)
     vkCmdDraw(cmd, 3, 1, 0, 0);
     vkCmdEndRendering(cmd);
     vk_image_barrier(cmd, vk->history[history_write].image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, COLOR_OUT, WRITE, ATTACHMENT, FS, READ, SAMPLED);
-    if (vk->timestamps) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT, f->queries, 5);
+    // Depth pyramid of this frame for the next frame's grass occlusion test.
+    if (grass_splats) {
+        VkRenderingAttachmentInfo hz = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        hz.imageLayout = ATTACHMENT;
+        hz.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        hz.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo hri = {VK_STRUCTURE_TYPE_RENDERING_INFO};
+        hri.layerCount = 1;
+        hri.colorAttachmentCount = 1;
+        hri.pColorAttachments = &hz;
+        for (u32 m = 0; m < vk->hiz_mips; m++) {
+            VkExtent2D e = {MAX(vk->hiz_extent.width >> m, 1u), MAX(vk->hiz_extent.height >> m, 1u)};
+            vk_image_barrier(cmd, vk->hiz_image, VK_IMAGE_ASPECT_COLOR_BIT, m, 1, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, SAMPLED, COLOR_OUT, WRITE, ATTACHMENT);
+            hz.imageView = vk->hiz_views[m];
+            hri.renderArea.extent = e;
+            vkCmdBeginRendering(cmd, &hri);
+            VkViewport hv = {0, 0, (f32)e.width, (f32)e.height, 0, 1};
+            VkRect2D hs = {{0, 0}, e};
+            vkCmdSetViewport(cmd, 0, 1, &hv);
+            vkCmdSetScissor(cmd, 0, 1, &hs);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v->pipe_hiz);
+            vkCmdDraw(cmd, 3, 1, 3 * m, 0);
+            vkCmdEndRendering(cmd);
+            vk_image_barrier(cmd, vk->hiz_image, VK_IMAGE_ASPECT_COLOR_BIT, m, 1, COLOR_OUT, WRITE, ATTACHMENT,
+                             VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, READ, SAMPLED);
+        }
+        v->hiz_valid = true;
+    } else v->hiz_valid = false;
+    if (vk->timestamps) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT, f->queries, 6);
 
     if (overlay_boxes) {
         VkRenderingAttachmentInfo display = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};

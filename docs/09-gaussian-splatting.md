@@ -197,7 +197,7 @@ Metrics for all: FLIP vs path-traced reference, temporal stability with wind, ms
 
 ## Authoring
 
-No editor exists for building Gaussians by hand; every available tool edits splats reconstructed from photos. The browser [splat editor](../tools/splat_editor/README.md) fills that gap for prototyping: splats are placed and shaped manually or with construction tools (blade chains, leaves, blobs, radial copies), lit as material splats (normal = shortest axis) and exported as INRIA `.ply` for cross-checking in SuperSplat. It renders with sorted blending (the reference path); the stochastic runtime path and fitting against mesh renders are the next steps.
+No editor exists for building Gaussians by hand; every available tool edits splats reconstructed from photos. The browser [splat editor](../tools/splat_editor/README.md) fills that gap for prototyping: splats are placed and shaped manually or with construction tools (blade chains, leaves, blobs, radial copies), lit as material splats (normal = shortest axis) and exported as INRIA `.ply` for cross-checking in SuperSplat. It renders with sorted blending (the reference path). The stochastic runtime path exists in `vr` for grass ([06 §5.15](06-vegetation.md)): opaque splats with a noise threshold, LOD transitions by morphing splats into their parents, measured at 0.9–1.5 ms for a meadow. Fitting against mesh renders is the next step.
 
 ## Watch list
 
