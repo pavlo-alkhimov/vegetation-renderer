@@ -1,6 +1,15 @@
 # Grass as a traced volume — research plan for a third ground-cover mode
 
-**Status (December 2026): research plan, nothing built.** Working name *grass volume*, prefix `gv_` in code.
+**Status (December 2026): research plan, nothing built.** Step 0 (literature) is done:
+[17 — Grass as a function](../17-grass-as-a-function.md). Implementation, if at all, in a later session, starting
+with step 1. Working name *grass volume*, prefix `gv_` in code.
+
+Motivation: fractal rendering decouples the visual complexity of the image from the complexity of its description and
+of the work per pixel. The aim is the same decoupling for grass (and later other vegetation), accepting less freedom
+of control. [17 §0](../17-grass-as-a-function.md) splits the principle into properties (compact generator, lazy
+evaluation, footprint-bounded detail, conservative bounds for skipping, prefiltering of the remainder, control) and
+§8 concludes that for grass the gain is **constant cost per pixel and correct filtering**, not infinite detail: grass
+has about three scales (blade → clump → sward), not a self-similar cascade.
 
 ## Idea
 
@@ -119,9 +128,13 @@ mips are computed from it), so authoring and tracing share one partitioning.
 
 ## Steps (each ends visible and measured)
 
-0. **Literature pass** (short, before code): confirm and read the references below, note what each does about
-   prefiltering, hand-overs, and cost per pixel; add rows to [07](../07-techniques-survey.md). Output: one page of
-   findings appended to this plan, possibly changing the "first try" column.
+0. **Literature pass — done**, [17](../17-grass-as-a-function.md). Findings that change this plan: the concept is
+   Neyret's volumetric textures for lawns (1996) and the three-level prairie of Perbet & Cani (2001) on today's
+   budget; hair meshes (Bhokare et al. 2024, Lipp et al. 2026) are the modern evidence that "coarse hull +
+   parameters, detail generated per pixel" wins for thin fibres; sphere tracing suits clumps, not single blades
+   (analytic tests in the cell DDA stay); the mid / far statistics should follow the correlation-aware prefiltering
+   literature (SGGX, hybrid mesh-volume LoD, ABSDF). Candidate formulations A–E in 17 §8; B (this plan) first, E
+   (hybrid) as the fallback, A (texel shells) as the mid-level reference.
 1. **Cost microbenchmark.** Full-screen pass over the meadow camera views: fixed-step loop with N synthetic blade tests
    per pixel (N = 8 … 64), measure ms and instruction throughput; confirms or kills the feasibility table. If 32 tests
    per pixel exceed 1.5 ms, the near level shrinks (fewer candidates per cell) or becomes the hybrid (kill criteria).
@@ -173,24 +186,7 @@ build/vr data/cooked/terrain.vrh --cam 709030 5511060 0 300 -4 --stance 0 --fram
 - A/B/C on the same frame with key M; hand-overs without seams in slow walk-away series; validation layer clean;
   unavailable (not broken) without the features it needs.
 
-## References to check in step 0
+## References
 
-- J. Kajiya, T. Kay — Rendering fur with three dimensional textures, SIGGRAPH 1989 (texels).
-- F. Neyret — Modeling, animating, and rendering complex scenes using volumetric textures, IEEE TVCG 1998;
-  A. Meyer, F. Neyret — Interactive volumetric textures, EGWR 1998.
-- J. Lengyel, E. Praun, A. Finkelstein, H. Hoppe — Real-time fur over arbitrary surfaces, I3D 2001 (shells + fins).
-- S. Porumbescu et al. — Shell maps, SIGGRAPH 2005; X. Wang et al. — Generalized displacement maps, EGSR 2004.
-- F. Policarpo, M. Oliveira — Relief mapping of non-height-field surface details, I3D 2006.
-- A. Tevs, I. Ihrke, H.-P. Seidel — Maximum mipmaps for fast, accurate, and scalable dynamic height field rendering, I3D 2008.
-- K. Boulanger, S. Pattanaik, K. Bouatouch — Rendering grass in real time with dynamic lighting, IEEE CG&A 2009
-  (geometry near, volume slices mid, BTF far: the closest prior work to the three levels here).
-- P. Decaudin, F. Neyret — Volumetric billboards, CGF 2009; C. Crassin et al. — GigaVoxels, I3D 2009.
-- E. Bruneton, F. Neyret — Real-time realistic rendering and lighting of forests, EG 2012.
-- E. Heitz et al. — The SGGX microflake distribution, SIGGRAPH 2015.
-- G. Loubet, F. Neyret — Hybrid mesh-volume LoDs for all-scale pre-filtering of complex 3D assets, EG 2017.
-- B. Bitterli et al. — A radiative transfer framework for non-exponential media, SIGGRAPH Asia 2018.
-- E. Wohllaib — Procedural grass in Ghost of Tsushima, GDC 2021 (clumping, blade shape).
-- T. Thonat et al. — Tessellation-free displacement mapping for ray tracing, SIGGRAPH Asia 2021.
-- P. Weier et al. — Neural prefiltering for correlation-aware levels of detail, SIGGRAPH 2023.
-- G. Bhokare et al. — Real-time hair rendering with hair meshes, SIGGRAPH 2024 (strands traced inside hull prisms in
-  the fragment shader: the same "raster a hull, trace inside" structure).
+See [17 — Grass as a function](../17-grass-as-a-function.md) (survey, 76 entries, verification marks, reading
+order).
