@@ -130,8 +130,9 @@ mips are computed from it), so authoring and tracing share one partitioning.
 
 0. **Literature pass — done**, [17](../17-grass-as-a-function.md). Findings that change this plan: the concept is
    Neyret's volumetric textures for lawns (1996) and the three-level prairie of Perbet & Cani (2001) on today's
-   budget; hair meshes (Bhokare et al. 2024, Lipp et al. 2026) are the modern evidence that "coarse hull +
-   parameters, detail generated per pixel" wins for thin fibres; sphere tracing suits clumps, not single blades
+   budget; hair meshes (Bhokare et al. 2024, Lipp et al. 2026) show that "coarse hull + parameters, detail generated
+   at render time" is practical for thin fibres, but they rasterize the strands, so they are no evidence for the cost
+   of per-pixel tracing (step 1 has to provide it); sphere tracing suits clumps, not single blades
    (analytic tests in the cell DDA stay); the mid / far statistics should follow the correlation-aware prefiltering
    literature (SGGX, hybrid mesh-volume LoD, ABSDF). Candidate formulations A–E in 17 §8; B (this plan) first, E
    (hybrid) as the fallback, A (texel shells) as the mid-level reference.

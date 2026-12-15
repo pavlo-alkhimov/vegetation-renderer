@@ -10,8 +10,9 @@ cost per pixel is bounded by how much of that detail the pixel can show. The que
 that are already known for grass and vegetation, which are missing, and what has to be given up (mainly freedom of
 control) to get them.
 
-Marks: **✓** = title, authors and venue checked by web search in this session (link given where found); entries
-without the mark are from memory and must be checked before they are cited elsewhere.
+Marks: **✓** = title, authors and venue matched against web search results (December 2026; link given where found).
+The papers themselves were not read: contributions and figures come from abstracts, summaries or memory. Entries
+without the mark were not, or only partly, confirmed and must be checked before they are cited elsewhere.
 
 ## 0. The fractal principle, split into properties
 
@@ -58,11 +59,11 @@ as in the plan. Segment tracing and interval pruning reduce, not remove, this pr
 | G. Gardner — Simulation of natural scenes using textured quadric surfaces | SIGGRAPH 1984 | trees as textured ellipsoids with procedural translucency: complexity entirely in the function, geometry trivial |
 | W. Reeves, R. Blau — Approximate and probabilistic algorithms for shading and rendering structured particle systems | SIGGRAPH 1985 | grass and trees as stochastic particles with statistical shading (the "André and Wally B." meadow) |
 | J. Snyder, A. Barr — Ray tracing complex models containing surface tessellations | SIGGRAPH 1987 | instancing hierarchies for ray tracing plants |
-| **✓** M. Gervautz, C. Traxler — Representation and realistic rendering of natural phenomena with cyclic CSG graphs | The Visual Computer 1996 ([project](https://cg.tuwien.ac.at/research/rendering/csg-graphs/Publications.html)) | parametric rewriting systems (L-systems) turned into **cyclic CSG graphs traced directly**: the description stays as small as the grammar, only visible paths are expanded, rays are transformed per recursion step. The fractal principle applied to plants |
-| **✓** C. Traxler, M. Gervautz — Efficient ray tracing of complex natural scenes | Fractal 1997 ([pdf](https://erzherzog.cg.tuwien.ac.at/research/rendering/csg-graphs/Papers/NaturalScenes.pdf)) | plants grown together with a fractal terrain in the same graph; bounding boxes and a 3D grid for cyclic graphs |
+| M. Gervautz, C. Traxler — Representation and realistic rendering of natural phenomena with cyclic CSG graphs | The Visual Computer 1996 ([project](https://cg.tuwien.ac.at/research/rendering/csg-graphs/Publications.html)) | parametric rewriting systems (L-systems) turned into **cyclic CSG graphs traced directly**: the description stays as small as the grammar, only visible paths are expanded, rays are transformed per recursion step. The fractal principle applied to plants |
+| C. Traxler, M. Gervautz — Efficient ray tracing of complex natural scenes | Fractal 1997 ([pdf](https://erzherzog.cg.tuwien.ac.at/research/rendering/csg-graphs/Papers/NaturalScenes.pdf)) | plants grown together with a fractal terrain in the same graph; bounding boxes and a 3D grid for cyclic graphs |
 | **✓** O. Deussen et al. — Realistic modeling and rendering of plant ecosystems | SIGGRAPH 1998 | approximate instancing: similar plants replaced by representatives (the memory side of P1) |
 | A. Dietrich, C. Colditz, O. Deussen, P. Slusallek — Realistic and interactive visualization of high-density plant ecosystems | NPH 2005 | interactive ray tracing of instanced ecosystems with billions of triangles |
-| **✓** Saarland — multi-level instancing for ray tracing forests | IEEE RT 2006 ([pdf](https://publikationen.sulb.uni-saarland.de/bitstream/20.500.11880/25910/1/MLI_RT2006.pdf)) | procedural scene descriptions evaluated during rendering; nested instances |
+| Saarland — multi-level instancing for ray tracing forests | IEEE RT 2006 ([pdf](https://publikationen.sulb.uni-saarland.de/bitstream/20.500.11880/25910/1/MLI_RT2006.pdf)) | procedural scene descriptions evaluated during rendering; nested instances |
 | **✓** R. L. Cook, J. Halstead, M. Planck, D. Ryu — Stochastic simplification of aggregate detail | SIGGRAPH 2007 ([link](https://graphics.pixar.com/library/StochasticSimplification)) | render a random subset of many small elements and alter them statistically (area, contrast) so the aggregate looks the same: P5 for counts, the theory behind density thinning with width compensation |
 
 ## 3. Volumetric textures, shells and hulls (the closest family to the idea)
@@ -73,7 +74,7 @@ as in the plan. Segment tracing and interval pruning reduce, not remove, this pr
 | F. Neyret — A general and multiscale model for volumetric textures | Graphics Interface 1995 | multiscale (mipmapped) texels: reflectance and density filtered per level (P5) |
 | **✓** F. Neyret — Synthesizing verdant landscapes using volumetric textures | EGWR 1996 ([HAL](https://hal.archives-ouvertes.fr/inria-00073845)) | **forests and lawns** as texels mapped over terrain, one ray per pixel, conversion of 3D models into texels. The idea of this plan, 30 years ago, offline |
 | F. Neyret — Modeling, animating, and rendering complex scenes using volumetric textures | IEEE TVCG 1998 | animation of texels by deforming the shell; the full method |
-| **✓** A. Meyer, F. Neyret — Interactive volumetric textures | EGWR 1998 | texels rendered as slices with the z-buffer, real time on 1998 hardware |
+| A. Meyer, F. Neyret — Interactive volumetric textures | EGWR 1998 | texels rendered as slices with the z-buffer, real time on 1998 hardware |
 | J. Lengyel, E. Praun, A. Finkelstein, H. Hoppe — Real-time fur over arbitrary surfaces | I3D 2001 | shells + fins: the cheap game version of texels |
 | P. Decaudin, F. Neyret — Rendering forest scenes in real-time | EGSR 2004 | forests as aperiodic tiling of volumetric texture cells rendered with slices |
 | X. Wang et al. — Generalized displacement maps | EGSR 2004 | precomputed distance-to-surface in a shell, view-dependent, for non-heightfield meso-structure |
@@ -84,7 +85,7 @@ as in the plan. Segment tracing and interval pruning reduce, not remove, this pr
 | E. Bruneton, F. Neyret — Real-time realistic rendering and lighting of forests | Eurographics 2012 | prefiltered forest appearance (view- and light-dependent coverage, hot spot, shadowing) from near to far: the P5 model for the far level |
 | T. Thonat et al. — Tessellation-free displacement mapping for ray tracing | SIGGRAPH Asia 2021 | ray tracing displaced surfaces directly in a prism hull with min/max hierarchies |
 | **✓** G. Bhokare, E. Montalvo, E. Diaz, C. Yuksel — Real-time hair rendering with hair meshes | SIGGRAPH 2024 ([link](https://www.cemyuksel.com/research/hairmesh_rendering)) | strands **generated in shaders at render time** from a coarse hull mesh + a few styling parameters (mesh shaders), with LOD; 100 characters × 100 k strands in 2 ms on an RTX 4090. The artist controls the hull, the shader the detail: the control split wanted here |
-| **✓** L. Lipp, A. Jarabo, M. Wimmer, L. Bode — High-performance real-time implicit strand-based hair rendering via software rasterization | I3D 2026, PACMCGIT 9(4) ([arXiv](https://arxiv.org/abs/2607.04230)) | same hair-mesh input, implicit strands, deferred software raster with strand filtering and reconstruction; reported 4× faster than the mesh-shader version at ~4× MSAA quality. Shows the per-pixel path beats emitting geometry for thin fibres |
+| **✓** L. Lipp, A. Jarabo, M. Wimmer, L. Bode — High-performance real-time implicit strand-based hair rendering via software rasterization | I3D 2026, PACMCGIT 9(4) ([arXiv](https://arxiv.org/abs/2607.04230)) | same hair-mesh input, implicit strands, deferred software raster with strand filtering and reconstruction; reported 4× faster than the mesh-shader version at ~4× MSAA quality. Strands are still generated and rasterized, not found by tracing rays in the hull: evidence for detail generated at render time and against the hardware triangle path for thin fibres, not for per-pixel tracing |
 
 ## 4. Grass: multi-representation and procedural systems
 
@@ -94,13 +95,13 @@ as in the plan. Segment tracing and interval pruning reduce, not remove, this pr
 | S. Guerraz, F. Perbet, D. Raulo, F. Faure, M.-P. Cani — A procedural approach to animate interactive natural sceneries | CASA 2003 | the same with interaction |
 | B. Bakay, P. Lalonde, W. Heidrich — Real time animated grass | Eurographics 2002 (short) | shells for grass |
 | **✓** M. Shah, J. Konttinen, S. Pattanaik — Real-time rendering of realistic-looking grass | GRAPHITE 2005 | BTF + view-dependent depth map synthesising a grass surface texture: the far level as a measured appearance function |
-| **✓** R. Habel, M. Wimmer, S. Jeschke — Instant animated grass | WSCG 2007 ([pdf](https://dspace5.zcu.cz/bitstream/11025/1419/1/Habel.pdf)) | **implicitly defined grass slices composited front to back in a fragment shader**, no billboard geometry: a per-pixel grass function on 2007 hardware |
+| R. Habel, M. Wimmer, S. Jeschke — Instant animated grass | WSCG 2007 ([pdf](https://dspace5.zcu.cz/bitstream/11025/1419/1/Habel.pdf)) | **implicitly defined grass slices composited front to back in a fragment shader**, no billboard geometry: a per-pixel grass function on 2007 hardware |
 | **✓** K. Boulanger, S. Pattanaik, K. Bouatouch — Rendering grass in real time with dynamic lighting | IEEE CG&A 29(1) 2009 | geometry near + lit volume slices beyond, per-pixel lighting and shadows, grass density management for arbitrarily shaped patches (lawn polygons) |
-| **✓** Z. Fan et al. — Simulation and rendering for millions of grass blades | I3D 2015 | tiles instanced from a small blade patch on the GPU |
-| **✓** K. Jahrmann, M. Wimmer — Responsive real-time grass rendering for general 3D scenes | I3D 2017 | per-blade Bézier physics, the reference for the geometric approach |
-| **✓** E. Wohllaib — Procedural grass in Ghost of Tsushima | GDC 2021 | clump-driven blade parameters from Voronoi cells: the procedural rules the near level should reuse |
+| Z. Fan et al. — Simulation and rendering for millions of grass blades | I3D 2015 | tiles instanced from a small blade patch on the GPU |
+| K. Jahrmann, M. Wimmer — Responsive real-time grass rendering for general 3D scenes | I3D 2017 | per-blade Bézier physics, the reference for the geometric approach |
+| E. Wohllaib — Procedural grass in Ghost of Tsushima | GDC 2021 | clump-driven blade parameters from Voronoi cells: the procedural rules the near level should reuse |
 | **✓** B. Kuth et al. — Real-time procedural generation with GPU work graphs | HPG 2024 / PACMCGIT ([link](https://coburggraphicslab.github.io/publication/Kuth24RPG.html)) | biomes and dense grass tiles generated each frame by work graphs, LOD by patch density; the geometric alternative at its most dynamic |
-| **✓** Real-time GPU tree generation | HPG 2025 ([link](https://diglib.eg.org/items/93fc78c0-71fa-4511-8564-a7e5268bf27a)) | trees generated on the GPU per frame instead of baked meshes |
+| Real-time GPU tree generation | HPG 2025 ([link](https://diglib.eg.org/items/93fc78c0-71fa-4511-8564-a7e5268bf27a)) | trees generated on the GPU per frame instead of baked meshes |
 
 No 2023–2026 paper on per-pixel (hull-traced) grass at terrain scale was found (two extended searches). Recent grass
 work is geometric (mesh shaders, work graphs) or Gaussian.
@@ -156,8 +157,10 @@ prairies (Perbet & Cani 2001), per-pixel implicit grass slices (Habel 2007) and 
 grass patches (Boulanger 2009) cover most of the concept. What none of them had: a 2026 GPU budget (~3 k instructions
 per pixel at 1080p within 1.5 ms, see the plan), hash-based content instead of a stored, tiled 3D texture, prefiltering
 theory for correlated media (§5), and an authored region tree evaluated per cell (§7). The recent hair work (§3: hair
-meshes, implicit strands) is the strongest evidence that "coarse hull + parameters, detail generated per pixel" now
-beats emitting geometry for thin fibres.
+meshes, implicit strands) shows that "coarse hull + parameters, detail generated at render time" is practical for thin
+fibres. It does not show that tracing them per pixel is fast: both methods generate strands and rasterize them, so
+their cost still grows with the number of strands drawn. Whether per-pixel tracing pays off for grass is open; the
+plan's step 1 benchmark has to answer it.
 
 **Where the fractal analogy holds and where it breaks.**
 
