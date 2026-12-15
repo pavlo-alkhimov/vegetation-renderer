@@ -75,7 +75,7 @@ Links were checked in October 2026. Classic papers and talks are cited by title,
 
 ## Grass as a function (survey: [17](17-grass-as-a-function.md))
 
-Full list with verification marks in doc 17; links verified in December 2026:
+Full list in doc 17, which marks the entries confirmed by web search; links found by web search in December 2026:
 
 - F. Neyret — Synthesizing Verdant Landscapes using Volumetric Textures, EGWR 1996: https://hal.archives-ouvertes.fr/inria-00073845
 - F. Perbet, M.-P. Cani — Animating Prairies in Real-Time, I3D 2001.
