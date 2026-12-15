@@ -73,6 +73,26 @@ Links were checked in October 2026. Classic papers and talks are cited by title,
 - I. Castaño — Computing Alpha Mipmaps (2010).
 - B. Golus — Anti-aliased Alpha Test: The Esoteric Alpha to Coverage (2017).
 
+## Grass as a function (survey: [17](17-grass-as-a-function.md))
+
+Full list with verification marks in doc 17; links verified in December 2026:
+
+- F. Neyret — Synthesizing Verdant Landscapes using Volumetric Textures, EGWR 1996: https://hal.archives-ouvertes.fr/inria-00073845
+- F. Perbet, M.-P. Cani — Animating Prairies in Real-Time, I3D 2001.
+- R. Habel, M. Wimmer, S. Jeschke — Instant Animated Grass, WSCG 2007: https://dspace5.zcu.cz/bitstream/11025/1419/1/Habel.pdf
+- K. Boulanger, S. Pattanaik, K. Bouatouch — Rendering Grass in Real Time with Dynamic Lighting, IEEE CG&A 29(1), 2009.
+- J. C. Hart, T. DeFanti — Efficient Antialiased Rendering of 3-D Linear Fractals, SIGGRAPH 1991: https://history.siggraph.org/?p=120575
+- M. Gervautz, C. Traxler — cyclic CSG graphs for natural scenes (1996–1997): https://cg.tuwien.ac.at/research/rendering/csg-graphs/Publications.html
+- R. L. Cook et al. — Stochastic Simplification of Aggregate Detail, SIGGRAPH 2007: https://graphics.pixar.com/library/StochasticSimplification
+- M. Keeter — Massively Parallel Rendering of Complex Closed-Form Implicit Surfaces, SIGGRAPH 2020: https://www.mattkeeter.com/research/mpr/
+- G. Bhokare et al. — Real-Time Hair Rendering with Hair Meshes, SIGGRAPH 2024: https://www.cemyuksel.com/research/hairmesh_rendering
+- L. Lipp et al. — High-Performance Real-Time Implicit Strand-Based Hair Rendering via Software Rasterization, I3D 2026: https://arxiv.org/abs/2607.04230
+- S. Diolatzis et al. — MesoGAN: Generative Neural Reflectance Shells, CGF 2023: https://research.nvidia.com/labs/rtr/publication/diolatzis2023mesogan
+- Y. Zhou et al. — Appearance-Preserving Scene Aggregation for Level-of-Detail Rendering, TOG 2024/25: https://arxiv.org/abs/2409.03761
+- B. Venu et al. — Procedural Multiscale Geometry Modeling using Implicit Functions, CGF 2025: https://arxiv.org/abs/2504.09553
+- F. Grosbellet et al. — Environmental Objects for Authoring Procedural Scenes, CGF 2016: https://perso.liris.cnrs.fr/egalin/Articles/2016-environmental-objects.pdf
+- B. Kuth et al. — Real-Time Procedural Generation with GPU Work Graphs, HPG 2024: https://coburggraphicslab.github.io/publication/Kuth24RPG.html
+
 ## Gaussian splatting
 
 - B. Kerbl et al. — 3D Gaussian Splatting for Real-Time Radiance Field Rendering, SIGGRAPH 2023.
